@@ -14,7 +14,7 @@
 - **日志追溯**：基于 NLog 记录全量通信报文与异常状态，便于现场故障排查。
 
 ## 🛠️ 技术栈
-- **UI/框架**：WPF, .NET 8/9, CommunityToolkit.Mvvm (MVVM)
+- **UI/框架**：WPF, .NET 6, CommunityToolkit.Mvvm (MVVM)
 - **通信协议**：System.IO.Ports, Modbus-RTU
 - **并发控制**：Task, CancellationToken, Interlocked, IProgress<T>
 - **日志系统**：NLog
