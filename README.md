@@ -45,4 +45,4 @@
 1. 确保你的电脑安装了 [.NET 6 SDK](https://dotnet.microsoft.com/)。
 2. 克隆本项目到本地：
    ```bash
-   git clone https://github.com/yourusername/Step4_SerialPort.git
+   git clone https://github.com/zggxxx/CSharpWPFInfraredModule.git
