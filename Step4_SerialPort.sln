@@ -1,0 +1,25 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.14.37710.0 d17.14
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Step4_SerialPort", "Step4_SerialPort\Step4_SerialPort.csproj", "{D2C65AB6-8C0E-41C5-A72F-434C74AB114C}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{D2C65AB6-8C0E-41C5-A72F-434C74AB114C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D2C65AB6-8C0E-41C5-A72F-434C74AB114C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D2C65AB6-8C0E-41C5-A72F-434C74AB114C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D2C65AB6-8C0E-41C5-A72F-434C74AB114C}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {23C11CA5-AE3B-4845-9A5F-752D173DEC01}
+	EndGlobalSection
+EndGlobal
