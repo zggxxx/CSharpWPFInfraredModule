@@ -1,4 +1,5 @@
-﻿using System.Text;
+﻿using Step4_SerialPort.ViewModel;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -16,10 +17,10 @@ namespace Step4_SerialPort
     /// </summary>
     public partial class MainWindow : Window
     {
-        public MainWindow()
+        public MainWindow(MainViewModel mainViewModel)
         {
             InitializeComponent();
-            this.DataContext = new ViewModel.MainViewModel();
+            this.DataContext = mainViewModel;
         }
     }
 }

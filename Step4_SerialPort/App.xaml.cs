@@ -1,4 +1,8 @@
-﻿using System.Configuration;
+﻿using Microsoft.Extensions.DependencyInjection;
+using NLog;
+using Step4_SerialPort.Service;
+using Step4_SerialPort.ViewModel;
+using System.Configuration;
 using System.Data;
 using System.Text;
 using System.Windows;
@@ -10,9 +14,32 @@ namespace Step4_SerialPort
     /// </summary>
     public partial class App : Application
 	{
-		private void Application_Startup(object sender, StartupEventArgs e)
+		public static IServiceProvider ServiceProvider { get; private set; }
+		private static readonly Logger Logger = LogManager.GetCurrentClassLogger();
+		protected override void OnStartup(StartupEventArgs e)
 		{
-			Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+			base.OnStartup(e);
+			this.DispatcherUnhandledException += (s, args) =>
+			{
+				Logger.Error($"UI线程异常：{args.Exception.Message}", args.Exception);
+				MessageBox.Show($"程序发生未捕获异常，已拦截：\n{args.Exception.Message}", "错误", MessageBoxButton.OK, MessageBoxImage.Error);
+				args.Handled = true; // 阻止程序闪退
+			};
+
+			TaskScheduler.UnobservedTaskException += (s, args) =>
+			{
+				Logger.Error($"Task异常：{args.Exception.Message}", args.Exception);
+				args.SetObserved(); // 标记已处理，防止程序崩溃
+			};
+			var serviceCollection = new ServiceCollection();
+			serviceCollection.AddSingleton<ISerialPortService,SerialPortService>();
+			serviceCollection.AddSingleton<MainViewModel>();
+			serviceCollection.AddSingleton<MainWindow>();
+
+			ServiceProvider = serviceCollection.BuildServiceProvider();
+			var mainWindow = ServiceProvider.GetService<MainWindow>();
+			mainWindow.Show();
+			
 		}
 	}
 

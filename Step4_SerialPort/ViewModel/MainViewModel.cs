@@ -24,7 +24,7 @@ namespace Step4_SerialPort.ViewModel
 	public partial class  MainViewModel: ObservableValidator
 	{
 		private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
-		private readonly SerialPortService serialPortService = SerialPortService.GetInstance();
+		private readonly ISerialPortService serialPortService;
 
 		private readonly IProgress<byte[]> HandleFrame;
 		private string _currentCommandType = string.Empty;
@@ -349,8 +349,9 @@ namespace Step4_SerialPort.ViewModel
 			ReceivedText = _outPutTxt.ToString();
 
 		}
-		public MainViewModel()
+		public MainViewModel(ISerialPortService serialPortService)
 		{
+			this.serialPortService = serialPortService;
 			string[] brs = Enum.GetNames(typeof(BaudRatesEnum));
 			foreach (var br in brs)
 			{

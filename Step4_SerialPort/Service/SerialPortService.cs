@@ -11,12 +11,10 @@ using System.Threading.Tasks;
 
 namespace Step4_SerialPort.Service
 {
-	public class SerialPortService
+	public class SerialPortService:ISerialPortService
 	{
 		private readonly SerialPort _serialPort = new SerialPort();
 		private readonly List<byte> _rxBuffer = new List<byte>();
-		private static volatile SerialPortService _instance;
-		private static readonly object _lockObject =new object();
 		private static readonly object _reconnectLock = new object();
 		private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
 
@@ -26,21 +24,9 @@ namespace Step4_SerialPort.Service
 		private bool _isReconnecting = false;
 		private int _reconnectCount = 0;
 
-		public IProgress<bool> OnConnectionChanged;
+		public IProgress<bool> OnConnectionChanged { get; set; } = null;
+		public IProgress<byte[]> HandleFrame { get; set; } = null;
 
-		public IProgress<byte[]> HandleFrame { get;set; }
-		public SerialPortService() {
-		}
-		public static SerialPortService GetInstance() 
-		{
-			if(_instance == null)
-			{
-				lock(_lockObject){
-					_instance ??= new SerialPortService();
-				}
-			}
-			return _instance;
-		}
 		public byte[] BuildReadFrame(byte slaveId ,ushort registerAddr, ushort cout)
 		{
 			byte[] frame = new byte[8];
@@ -105,9 +91,7 @@ namespace Step4_SerialPort.Service
 			int dataBits = 8,
 			StopBits stopBits = StopBits.One,
 			Parity parity = Parity.None,
-			Handshake handshake = Handshake.None,
-			int readTimeout = 500,
-			int writeTimeout = 500)
+			Handshake handshake = Handshake.None)
 		{
 			_currentPortName = portName;
 			_currentBaudRates = baudRates;
@@ -121,8 +105,8 @@ namespace Step4_SerialPort.Service
 				_serialPort.StopBits = stopBits;
 				_serialPort.Parity = parity;
 				_serialPort.Handshake = handshake;
-				_serialPort.ReadTimeout = readTimeout;
-				_serialPort.WriteTimeout = writeTimeout;
+				_serialPort.ReadTimeout = 500;
+				_serialPort.WriteTimeout = 500;
 				_serialPort.Open();
 				_serialPort.DiscardInBuffer();
 				_serialPort.DiscardOutBuffer();
