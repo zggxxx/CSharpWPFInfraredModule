@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.Input;
 using Step4_SerialPort.Common;
 using Step4_SerialPort.Common.Utils;
 using Step4_SerialPort.Service;
+using Step4_SerialPort.Service.Impl;
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -18,18 +19,20 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Markup;
 using System.Windows.Threading;
+using System.Xml.Linq;
 
 namespace Step4_SerialPort.ViewModel
 {
 	public partial class  MainViewModel: ObservableValidator
 	{
 		private static readonly NLog.Logger Logger = NLog.LogManager.GetCurrentClassLogger();
-		private readonly ISerialPortService serialPortService;
+		private readonly ICommunicationService _communicationService;
+		private readonly ConfigService _configService;
+		private readonly AppConfig _appConfig;
 
-		private readonly IProgress<byte[]> HandleFrame;
 		private string _currentCommandType = string.Empty;
-		public ObservableCollection<string> SerialPorts { get; } = new();
-		public ObservableCollection<BaudRates> BaudRates { get; } = new ();
+		public ObservableCollection<string> SerialPorts { get; } = new ObservableCollection<string>(SerialPort.GetPortNames());
+		public ObservableCollection<BaudRates> BaudRates { get; } = new (Enum.GetValues<BaudRatesEnum>().Select(x=>new Common.BaudRates(x)));
 		public ObservableCollection<int> StudyGroups { get; } = new ObservableCollection<int> (Enumerable.Range(1,84));
 		public ObservableCollection<int> ComboStudyGroups { get; } = new();
 		public ObservableCollection<int> Addrs { get; } = new ObservableCollection<int>(Enumerable.Range(1,247));
@@ -37,6 +40,10 @@ namespace Step4_SerialPort.ViewModel
 		[ObservableProperty]
 		[NotifyCanExecuteChangedFor(nameof(StartCommand))]
 		public BaudRatesEnum _selectedBaudRates = BaudRatesEnum.BR_115200;
+		partial void OnSelectedBaudRatesChanged(BaudRatesEnum oldValue, BaudRatesEnum newValue)
+		{
+			((ModbusRTUTransportConfig)_appConfig.TransportConfig).BaudRates = newValue;
+		}
 
 		[ObservableProperty]
 		public int _selectedBaudRatesIndex = 0;
@@ -44,6 +51,13 @@ namespace Step4_SerialPort.ViewModel
 		[ObservableProperty]
 		[NotifyCanExecuteChangedFor(nameof(StartCommand))]
 		public string _selectedSerialPort;
+		partial void OnSelectedSerialPortChanged(string? oldValue, string newValue)
+		{
+			if(_appConfig.TransportConfig is ModbusRTUTransportConfig rtuConfig)
+			{
+				rtuConfig.PortName = newValue;
+			}
+		}
 
 		[ObservableProperty]
 		public int _selectedStudyGroup = 1;
@@ -56,8 +70,7 @@ namespace Step4_SerialPort.ViewModel
 
 		[ObservableProperty]
 		public int _selectedAddr = 1;
-
-		private int _addr = 1;
+		private int _preAddr = 1;
 
 		[Required]
 		[Range(0,2550)]
@@ -89,10 +102,9 @@ namespace Step4_SerialPort.ViewModel
 		NotifyCanExecuteChangedFor(nameof(SendRayCommand)), NotifyCanExecuteChangedFor(nameof(QueryVersionCommand)),
 		NotifyCanExecuteChangedFor(nameof(ExitStudyCommand)),NotifyCanExecuteChangedFor(nameof(ResetCommand)),
 		NotifyCanExecuteChangedFor(nameof(DeviceFormatCommand)),NotifyCanExecuteChangedFor(nameof(QueryComboIntervalCommand)),
-		NotifyCanExecuteChangedFor(nameof(SetComboIntervalCommand))]
+		NotifyCanExecuteChangedFor(nameof(SetComboIntervalCommand)),NotifyCanExecuteChangedFor(nameof(SendComboRayCommand))]
 		public bool _isRunning = false;
 
-		private readonly DispatcherTimer _timer;
 		[ObservableProperty]
 		[NotifyCanExecuteChangedFor(nameof(SendUserInputCommand)), NotifyCanExecuteChangedFor(nameof(StartCommand)),
 		NotifyCanExecuteChangedFor(nameof(StopCommand)), NotifyCanExecuteChangedFor(nameof(TestPortCommand)),
@@ -102,33 +114,25 @@ namespace Step4_SerialPort.ViewModel
 		NotifyCanExecuteChangedFor(nameof(SendRayCommand)), NotifyCanExecuteChangedFor(nameof(QueryVersionCommand)),
 		NotifyCanExecuteChangedFor(nameof(ExitStudyCommand)), NotifyCanExecuteChangedFor(nameof(ResetCommand)),
 		NotifyCanExecuteChangedFor(nameof(DeviceFormatCommand)), NotifyCanExecuteChangedFor(nameof(QueryComboIntervalCommand)),
-		NotifyCanExecuteChangedFor(nameof(SetComboIntervalCommand))]
+		NotifyCanExecuteChangedFor(nameof(SetComboIntervalCommand)),NotifyCanExecuteChangedFor(nameof(SendComboRayCommand))]
 		private bool _isWaitingForReply = false;
 
 		[RelayCommand(CanExecute = nameof(CanStart))]
 		public void Start()
 		{
-			if (!string.IsNullOrEmpty(SelectedSerialPort)) {
-				if (!serialPortService.	IsOpen())
+			try
+			{
+				_appConfig.TransportConfig = new ModbusRTUTransportConfig()
 				{
-					try
-					{
-						IsWaitingForReply = false;
-						serialPortService.HandleFrame = HandleFrame;
-						serialPortService.Start(SelectedSerialPort,
-						SelectedBaudRates,
-						8,
-						StopBits.One,
-						Parity.None,
-						Handshake.None);
-					}
-					catch (Exception ex)
-					{
-						Msg = $"打开失败：{ex.Message}";
-						Logger.Error(Msg);
-					}
-
-				}
+					PortName = SelectedSerialPort,
+					BaudRates = SelectedBaudRates
+				};
+				_communicationService.Connect(_appConfig.TransportConfig);
+				_configService.Save(_appConfig);
+			}
+			catch (Exception ex)
+			{
+				Msg = $"串口打开失败：{ex.Message}";
 			}
 		}
 		private bool CanStart()=>!IsRunning && SelectedBaudRates != 0 && !string.IsNullOrEmpty(SelectedSerialPort);
@@ -139,12 +143,7 @@ namespace Step4_SerialPort.ViewModel
 		{
 			try
 			{
-				if (serialPortService.IsOpen())
-				{
-					serialPortService.Close();
-					Msg = "串口已关闭！";
-					Logger.Info(Msg);
-				}
+				_communicationService.Disconnect();
 			}
 			catch (Exception ex)
 			{
@@ -179,10 +178,7 @@ namespace Step4_SerialPort.ViewModel
 				int crc = CRC16.CRC(source);
 				frame[source.Length] = (byte)(crc & 0xff);
 				frame[source.Length + 1] = (byte)((crc >> 8) & 0xff);
-				if (serialPortService.IsOpen())
-				{
-					SendCommand(frame);
-				}
+				_communicationService.SendRawBytes(frame);
 			}
 			catch (Exception)
 			{
@@ -195,106 +191,91 @@ namespace Step4_SerialPort.ViewModel
 		public void TestPort()
 		{
 			_currentCommandType = "TestPort";
-			byte[] frame = serialPortService.BuildSingleWriteFrame((byte)_addr,1,0);
-			SendCommand(frame);
+			SendCommand();
 		}
 		[RelayCommand(CanExecute = nameof(CanSendCommand))]
 		public void QueryBaudRates()
 		{
 			_currentCommandType = "BaudRates";
-			byte[] frame = serialPortService.BuildReadFrame((byte)_addr, 2, 1);
-			SendCommand(frame);
+			SendCommand();
 		}
 		[RelayCommand(CanExecute = nameof(CanSendCommand))]
 		public void QueryVersion()
 		{
 			_currentCommandType = "Version";
-			byte[] frame = serialPortService.BuildReadFrame((byte)_addr,6,2);
-			SendCommand(frame);
+			SendCommand();
 		}
 		[RelayCommand(CanExecute = nameof(CanSendCommand))]
 		public void QueryAddr()
 		{
 			_currentCommandType = "Addr";
-			byte[] frame = serialPortService.BuildReadFrame((byte)_addr,3,1);
-			SendCommand(frame);
-		}
-		[RelayCommand(CanExecute = nameof(CanSendCommand))]
-		public void SetAddr()
-		{
-			_currentCommandType = "SetAddr";
-			byte[] frame = serialPortService.BuildSingleWriteFrame((byte)_addr,3,(ushort)SelectedAddr);
-			SendCommand(frame);
+			SendCommand();
 		}
 		[RelayCommand(CanExecute = nameof(CanSendCommand))]
 		public void QueryStudyStatus()
 		{
 			_currentCommandType = "StudyStatus";
-			byte[] frame = serialPortService.BuildReadFrame((byte)_addr,19,1);
-			SendCommand(frame);
-		}
-		[RelayCommand(CanExecute = nameof(CanSendCommand))]
-		public void SetBaudRates()
-		{
-			_currentCommandType = "SetBaudRates";
-			byte[] frame = serialPortService.BuildSingleWriteFrame((byte)_addr,2,(ushort)SelectedBaudRatesIndex);
-			SendCommand(frame);
-		}
-		[RelayCommand(CanExecute = nameof(CanSendCommand))]
-		public void Study()
-		{
-			_currentCommandType = "Study";
-			byte[] frame = serialPortService.BuildSingleWriteFrame((byte)_addr,16,(ushort)(SelectedStudyGroup - 1));
-			SendCommand(frame);
-		}
-		[RelayCommand(CanExecute = nameof(CanSendCommand))]
-		public void SendRay()
-		{
-			_currentCommandType = "SendRay";
-			byte[] frame = serialPortService.BuildSingleWriteFrame((byte)_addr,18,(ushort)(SelectedStudyGroup - 1));
-			SendCommand(frame);
-		}
-		[RelayCommand(CanExecute = nameof(CanSendCommand))]
-		public void ExitStudy()
-		{
-			_currentCommandType = "ExitStudy";
-			byte[] frame = serialPortService.BuildSingleWriteFrame((byte)_addr, 17, 0);
-			SendCommand(frame);
-		}
-		[RelayCommand(CanExecute = nameof(CanSendCommand))]
-		public void Reset()
-		{
-			_currentCommandType = "Reset";
-			byte[] frame = serialPortService.BuildSingleWriteFrame((byte)_addr,4,0);
-			SendCommand(frame);
-		}
-		[RelayCommand(CanExecute = nameof(CanSendCommand))]
-		public void DeviceFormat()
-		{
-			_currentCommandType = "Format";
-			byte[] frame = serialPortService.BuildSingleWriteFrame((byte)_addr,5,0);
-			SendCommand(frame);
+			SendCommand();
 		}
 		[RelayCommand(CanExecute = nameof(CanSendCommand))]
 		public void QueryComboInterval()
 		{
 			_currentCommandType = "QueryComboInterval";
-			byte[] frame = serialPortService.BuildReadFrame((byte)_addr,21,1);
-			SendCommand(frame);
+			SendCommand();
+		}
+		[RelayCommand(CanExecute = nameof(CanSendCommand))]
+		public void SetAddr()
+		{
+			_currentCommandType = "SetAddr";
+			SendCommand((ushort)SelectedAddr);
+		}
+		[RelayCommand(CanExecute = nameof(CanSendCommand))]
+		public void SetBaudRates()
+		{
+			_currentCommandType = "SetBaudRates";
+			SendCommand((ushort)SelectedBaudRatesIndex);
+		}
+		[RelayCommand(CanExecute = nameof(CanSendCommand))]
+		public void Study()
+		{
+			_currentCommandType = "Study";
+			SendCommand((ushort)(SelectedStudyGroup - 1));
+		}
+		[RelayCommand(CanExecute = nameof(CanSendCommand))]
+		public void SendRay()
+		{
+			_currentCommandType = "SendRay";
+			SendCommand((ushort)(SelectedStudyGroup - 1));
+		}
+		[RelayCommand(CanExecute = nameof(CanSendCommand))]
+		public void ExitStudy()
+		{
+			_currentCommandType = "ExitStudy";
+			SendCommand();
+		}
+		[RelayCommand(CanExecute = nameof(CanSendCommand))]
+		public void Reset()
+		{
+			_currentCommandType = "Reset";
+			SendCommand();
+		}
+		[RelayCommand(CanExecute = nameof(CanSendCommand))]
+		public void DeviceFormat()
+		{
+			_currentCommandType = "Format";
+			SendCommand();
 		}
 		[RelayCommand(CanExecute = nameof(CanSetInterval))]
 		public void SetComboInterval()
 		{
 			_currentCommandType = "SetComboInterval";
-			byte[] frame = serialPortService.BuildSingleWriteFrame((byte)_addr,21,(ushort)((Interval??100) /10));
-			SendCommand(frame);
+			SendCommand((ushort)(Interval/10));
 		}
 		[RelayCommand(CanExecute = nameof(CanSendCombo))]
 		public void SendComboRay()
 		{
 			_currentCommandType = "SendComboRay";
-			byte[] frame = serialPortService.BuildMultipleWriteFrame((byte)_addr,20,ComboStudyGroups.Select(x=>(ushort)(x-1)).ToArray());
-			SendCommand(frame);
+			SendCommand(ComboStudyGroups.Select(x=>(ushort)(x-1)).ToArray());
 		}
 		[RelayCommand]
 		public void AddComboStudyGroup()
@@ -315,7 +296,7 @@ namespace Step4_SerialPort.ViewModel
 			return IsRunning && !HasErrors && IsWaitingForReply == false;
 		}
 		private bool CanSendCombo()=>IsRunning && ComboStudyGroups.Count > 0 && IsWaitingForReply == false;
-		private void SendCommand(byte[] frame)
+		private async void SendCommand(object data = null)
 		{
 			if (IsWaitingForReply)
 			{
@@ -325,20 +306,17 @@ namespace Step4_SerialPort.ViewModel
 			try
 			{
 				IsWaitingForReply = true;
-				_timer.Stop();
-				_timer.Start();
-				serialPortService.Send(frame);
-				SendDisplayText(frame,"TX");
-				Msg = "已发送指令";
-				Logger.Info($"执行命令{_currentCommandType}，指令：{string.Join(' ',frame.Select(x=>x.ToString("X2")))}");
+				byte slaveId = (byte)_preAddr;
+				await _communicationService.SendCommand(_currentCommandType,slaveId, data);
 			}
 			catch (Exception ex)
 			{
-				_timer.Stop();
-				IsWaitingForReply = false;
 				Msg = ex.Message;
 				Logger.Error(Msg);
-				serialPortService.TriggerReconnect();
+			}
+			finally
+			{
+				IsWaitingForReply = false;
 			}
 		}
 
@@ -349,28 +327,39 @@ namespace Step4_SerialPort.ViewModel
 			ReceivedText = _outPutTxt.ToString();
 
 		}
-		public MainViewModel(ISerialPortService serialPortService)
+		public MainViewModel(CommunicationServiceFactory factory,ConfigService configService)
 		{
-			this.serialPortService = serialPortService;
-			string[] brs = Enum.GetNames(typeof(BaudRatesEnum));
-			foreach (var br in brs)
-			{
-				if (Enum.TryParse<BaudRatesEnum>(br, out var v))
-				{
-					BaudRates.Add(new BaudRates(v));
-				}
-			}
-			GetPorts();
+			_configService = configService;
+			_appConfig = _configService.Load();
+			_communicationService = factory.Create(_appConfig);
+			var config = (ModbusRTUTransportConfig)_appConfig.TransportConfig;
 			if (SerialPorts.Count > 0)
 			{
-				SelectedSerialPort = SerialPorts[0];
+				try
+				{
+					SelectedSerialPort = SerialPorts.First(x=>x.Equals(config.PortName));
+				}
+				catch
+				{
+					SelectedSerialPort = SerialPorts[0];
+				}
+			}
+			if(BaudRates.Count > 0)
+			{
+				try
+				{
+					SelectedBaudRates = BaudRates.First(x=> x.Value == config.BaudRates).Value;
+				}
+				catch
+				{
+				}
 			}
 			ErrorsChanged += (s, e) =>
 			{
 				SetComboIntervalCommand.NotifyCanExecuteChanged();
 			};
 			ComboStudyGroups.CollectionChanged += ComboStudyGroups_CollectionChanged;
-			serialPortService.OnConnectionChanged = new Progress<bool>((isConnected)=> 
+			_communicationService.OnConnectionStatusChanged = new Progress<bool>((isConnected)=> 
 			{
 				if (isConnected)
 				{
@@ -382,238 +371,34 @@ namespace Step4_SerialPort.ViewModel
 				{
 					IsRunning = false;
 					IsWaitingForReply = false;
-					Msg = "连接断开，正在尝试重连...";
+					Msg = "连接断开";
 					Logger.Warn(Msg);
 				}
 			});
-			HandleFrame = new Progress<byte[]>((data) =>
+			_communicationService.OnRawDataReceived = new Progress<Result>((result) =>
 			{
-				_timer.Stop();
 				IsWaitingForReply = false;
-				try
+				SendDisplayText(result.RawFrame,"RX");
+				if ((result.Code & 0x80)!=0)
 				{
-					if (!serialPortService.ValidateResponse(data))
-					{
-						Msg = "CRC校验失败，数据损坏！";
-						return;
-					}
-					if ((data[1] & 0x80) != 0)
-					{
-						byte exceptionCode = data[2];
-						Msg = $"硬件返回异常！功能码：{data[1] & 0x7F}，异常码：{exceptionCode}";
-						return;
-					}
-					if (data[1] == 0x03)
-					{
-						if(_currentCommandType == "BaudRates")
-						{
-							ushort value = (ushort)(data[3] << 8 | data[4]);
-							string baudRate = value switch
-							{
-								0 => "9600",
-								1 => "19200",
-								2 => "38400",
-								3 => "57600",
-								4 => "115200",
-								_ => "未知"
-							};
-							ResultMsg = $"当前波特率{baudRate}";
-						}
-						else if(_currentCommandType == "Version")
-						{
-							byte mainVersion = data[3];
-							byte subVersion = data[4];
-							byte revision = data[5];
-							byte buildNumber = data[6];
-							ResultMsg = $"版本号v{mainVersion}.{subVersion}.{revision}";
-						}
-						else if (_currentCommandType == "Addr")
-						{
-							ushort value = (ushort)(data[3] << 8 | data[4]);
-							ResultMsg = $"从站地址{value}";
-						}
-						else if (_currentCommandType == "StudyStatus")
-						{
-							ushort value = (ushort)(data[3] << 8 | data[4]);
-							ResultMsg = $"学习状态{value}";
-						}
-						else if (_currentCommandType == "QueryComboInterval")
-						{
-							ushort value = (ushort)(data[3] << 8 | data[4]);
-							ResultMsg = $"组合码间隔时间{value * 10}ms";
-						}
-					}
-					else if (data[1] == 0x06 || data[1] == 0x10)
-					{
-						if (_currentCommandType == "SetBaudRates")
-						{
-							ushort value = (ushort)(data[4] << 8 | data[5]);
-							string baudRate = value switch
-							{
-								0 => "9600",
-								1 => "19200",
-								2 => "38400",
-								3 => "57600",
-								4 => "115200",
-								_ => "未知"
-							};
-							ResultMsg = $"波特率设置为{baudRate}";
-						}
-						else if(_currentCommandType == "SetAddr")
-						{
-							ushort value = (ushort)(data[4] << 8 | data[5]);
-							if (value == _addr)
-							{
-								_addr = SelectedAddr;
-								ResultMsg = $"地址设置为{SelectedAddr}";
-							}
-							else
-							{
-								ResultMsg = $"地址{SelectedAddr}设置失败";
-							}
-						}
-						else if (_currentCommandType == "Study")
-						{
-							ushort addr = (ushort)(data[2] << 8 | data[3]);
-							ushort value = (ushort)(data[4] << 8 | data[5]);
-							if(addr == 0x10 && value >= 0 && value <= 83)
-							{
-								ResultMsg = $"设备{data[0]}-{value + 1}组，开始学习";
-							}
-							else
-							{
-								ResultMsg = $"设备{data[0]}-{value + 1}组，学习失败";
-							}
-						}
-						else if (_currentCommandType == "SendRay")
-						{
-							ushort addr = (ushort)(data[2] << 8 | data[3]);
-							ushort value = (ushort)(data[4] << 8 | data[5]);
-							if(addr == 0x12 && value >= 0 && value <= 83)
-							{
-								ResultMsg = $"设备{data[0]}-{value + 1}组，发射内码";
-							}
-							else
-							{
-								ResultMsg = $"设备{data[0]}-{value + 1}组，内码发射失败";
-							}
-						}
-						else if (_currentCommandType == "ExitStudy")
-						{
-							ushort addr = (ushort)(data[2] << 8 | data[3]);
-							ushort value = (ushort)(data[4] << 8 | data[5]);
-							if (addr == 0x11 && value == 0)
-							{
-								ResultMsg = $"设备{data[0]}，停止学习";
-							}
-							else
-							{
-								ResultMsg = $"设备{data[0]}，停止学习失败";
-							}
-						}
-						else if(_currentCommandType == "Rest")
-						{
-							ushort addr = (ushort)(data[2] << 8 | data[3]);
-							ushort value = (ushort)(data[4] << 8 | data[5]);
-							if (addr == 0x04 && value == 0)
-							{
-								ResultMsg = "重置完成";
-							}
-							else
-							{
-								ResultMsg = "重置失败";
-							}
-						}
-						else if (_currentCommandType == "Format")
-						{
-							ushort addr = (ushort)(data[2] << 8 | data[3]);
-							ushort value = (ushort)(data[4] << 8 | data[5]);
-							if (addr == 0x05 && value == 0)
-							{
-								ResultMsg = "格式化完成";
-							}
-							else
-							{
-								ResultMsg = "格式化失败";
-							}
-						}
-						else if (_currentCommandType == "SetComboInterval")
-						{
-							ushort addr = (ushort)(data[2] << 8 | data[3]);
-							ushort value = (ushort)(data[4] << 8 | data[5]);
-							if (addr == 0x15)
-							{
-								ResultMsg = $"组合码时间间隔设置为{value*10}ms";
-							}
-							else
-							{
-								ResultMsg = "组合码时间间隔设置失败";
-							}
-						}
-						else if (_currentCommandType == "SendComboRay")
-						{
-							ushort addr = (ushort)(data[2] << 8 | data[3]);
-							ushort value = (ushort)(data[4] << 8 | data[5]);
-							if(addr == 0x14)
-							{
-								ResultMsg = $"已发送{value}组合码";
-							}
-							else
-							{
-								ResultMsg = "组合码发送失败";
-							}
-						}
-						else if (_currentCommandType == "TestPort")
-						{
-							ushort addr = (ushort)(data[2]<<8 | data[3]);
-							ushort value = (ushort)(data[4] << 8 | data[5]);
-							if(addr == 0x01 && value == 0x00)
-							{
-								ResultMsg = $"已发送测试指令，红外发射器闪烁3下";
-							}
-							else
-							{
-								ResultMsg = "测试指令发送失败";
-							}
-						}
-					}
+					Msg = result.Msg;
 				}
-				catch (Exception ex)
+				else if (result.Code >= 0x03 && result.Code <= 0x10)
 				{
-					Logger.Error($"解析报文异常：{ex.Message}，报文：{string.Join(' ',data.Select(x => x.ToString("X2")))}");
-					Msg = "报文解析失败，格式异常";
+					ResultMsg = result.Msg;
 				}
-				finally
+				if(result.CommandType == "SetAddr")
 				{
-					_currentCommandType = string.Empty;
-					Logger.Info($"接收报文：{string.Join(' ',data.Select(x=>x.ToString("X2")))}");
-					SendDisplayText(data,"RX");
+					_preAddr = SelectedAddr;
+					ResultMsg = $"{result.Msg}{_preAddr}"; 
 				}
 			});
-			_timer = new DispatcherTimer();
-			_timer.Interval = TimeSpan.FromMilliseconds(1000);
-			_timer.Tick += (s,e)=> 
+			_communicationService.OnFrameSent = new Progress<byte[]>((frame) =>
 			{
-				_timer.Stop();
-				if (IsWaitingForReply)
-				{
-					IsWaitingForReply = false;
-					IsRunning = false;
-					_currentCommandType = string.Empty;
-					Msg = "通信超时！未收到设备回复，触发重连...";
-					Logger.Error(Msg);
-					try
-					{
-						serialPortService.DiscardOutBuffer();
-						serialPortService.DiscardInBuffer();
-					}
-					catch
-					{
-					}
-					serialPortService.ClearRxBuffer();
-					serialPortService.TriggerReconnect();
-				}
-			};
+				SendDisplayText(frame, "TX");
+				Msg = "已发送指令";
+				Logger.Info($"执行命令{_currentCommandType}，指令：{string.Join(' ', frame.Select(x => x.ToString("X2")))}");
+			});
 		}
 
 
@@ -621,21 +406,10 @@ namespace Step4_SerialPort.ViewModel
 		{
 			SendComboRayCommand.NotifyCanExecuteChanged();
 		}
-
-		private void GetPorts()
-		{
-			SerialPorts.Clear();
-			string[] ports = SerialPort.GetPortNames();
-			foreach (var port in ports)
-			{
-				SerialPorts.Add(port);
-			}
-		}
-		private void SendDisplayText(byte[] frame,string direction)
+		private void SendDisplayText(byte[] frame, string direction)
 		{
 			_outPutTxt.AppendLine($"{direction}:{string.Join(' ', frame.Select(x => x.ToString("X2")))}");
 			ReceivedText = _outPutTxt.ToString();
 		}
-
 	}
 }

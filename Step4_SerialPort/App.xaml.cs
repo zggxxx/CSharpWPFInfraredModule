@@ -1,6 +1,8 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using NLog;
+using Step4_SerialPort.Common;
 using Step4_SerialPort.Service;
+using Step4_SerialPort.Service.Impl;
 using Step4_SerialPort.ViewModel;
 using System.Configuration;
 using System.Data;
@@ -32,12 +34,19 @@ namespace Step4_SerialPort
 				args.SetObserved(); // 标记已处理，防止程序崩溃
 			};
 			var serviceCollection = new ServiceCollection();
-			serviceCollection.AddSingleton<ISerialPortService,SerialPortService>();
+			serviceCollection.AddSingleton<ITransport, SerialTransport>();
+			serviceCollection.AddSingleton<IModbusParser, ModbusRTUParser>();
+			serviceCollection.AddSingleton<ICommunicationService, ModbusRTUService>();
+
+			serviceCollection.AddSingleton<CommunicationServiceFactory>();
+
+			serviceCollection.AddSingleton<ConfigService>();
+
 			serviceCollection.AddSingleton<MainViewModel>();
 			serviceCollection.AddSingleton<MainWindow>();
 
 			ServiceProvider = serviceCollection.BuildServiceProvider();
-			var mainWindow = ServiceProvider.GetService<MainWindow>();
+			var mainWindow = ServiceProvider.GetRequiredService<MainWindow>();
 			mainWindow.Show();
 			
 		}
